@@ -11,6 +11,7 @@ from homeassistant import config_entries, core
 from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
     BinarySensorEntity,
+    BinarySensorEntityDescription,
 )
 from homeassistant.core import callback
 from homeassistant.helpers.entity import EntityCategory
@@ -25,9 +26,36 @@ from .coordinator import (
     BoschComModuleCoordinatorK40,
 )
 from .local_sensor import is_low_flow
-from .sensor import _add_or_defer, _add_pending_sensors_later
+from .sensor import (
+    BoschComWaterSoftenerEntity,
+    _add_or_defer,
+    _add_pending_sensors_later,
+    _add_softener_entities,
+)
 
 PARALLEL_UPDATES = 1
+
+
+SOFTENER_FLAGS = (
+    BinarySensorEntityDescription(
+        key="holidayMode/enabled",
+        translation_key="softener_holiday_mode",
+    ),
+    BinarySensorEntityDescription(
+        key="regeneration/enabled",
+        translation_key="softener_regeneration_enabled",
+    ),
+)
+
+
+class BoschComWaterSoftenerBinarySensor(
+    BoschComWaterSoftenerEntity, BinarySensorEntity
+):
+    """Read an on/off state without exposing a command."""
+
+    @property
+    def is_on(self) -> bool | None:
+        return self.coordinator.data.readings.get(self.entity_description.key)
 
 
 async def async_setup_entry(
@@ -40,6 +68,16 @@ async def async_setup_entry(
     entities = []
     pending_pumps = []
     for coordinator in coordinators:
+        if coordinator.data.device["deviceType"] == "watersoftener":
+            _add_softener_entities(
+                coordinator,
+                config_entry,
+                async_add_entities,
+                entities,
+                SOFTENER_FLAGS,
+                BoschComWaterSoftenerBinarySensor,
+            )
+            continue
         if coordinator.data.device["deviceType"] == "commodule":
             entities.append(BoschComCommoduleNetworkSensor(coordinator=coordinator))
         if coordinator.data.device["deviceType"] in ("k30", "k40"):

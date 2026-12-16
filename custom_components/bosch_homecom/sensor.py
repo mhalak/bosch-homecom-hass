@@ -17,6 +17,7 @@ from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.components.sensor import (
     SensorDeviceClass,
     SensorEntity,
+    SensorEntityDescription,
     SensorStateClass,
 )
 from homeassistant.const import (
@@ -28,6 +29,7 @@ from homeassistant.const import (
     UnitOfTemperature,
     UnitOfTime,
     UnitOfVolume,
+    UnitOfVolumeFlowRate,
 )
 from homeassistant.core import callback
 from homeassistant.helpers import entity_registry as er
@@ -64,6 +66,7 @@ from .coordinator import (
     BoschComModuleCoordinatorK40,
     BoschComModuleCoordinatorRac,
     BoschComModuleCoordinatorRrc2,
+    BoschComModuleCoordinatorWaterSoftener,
     BoschComModuleCoordinatorWddw2,
 )
 from .diagnostics import TO_REDACT_RAW, _mask_serial
@@ -99,6 +102,17 @@ async def async_setup_entry(
 
     for coordinator in coordinators:
         device_type = coordinator.data.device.get("deviceType")
+
+        if device_type == "watersoftener":
+            _add_softener_entities(
+                coordinator,
+                config_entry,
+                async_add_entities,
+                entities,
+                SOFTENER_SENSORS,
+                BoschComWaterSoftenerSensor,
+            )
+            continue
 
         # ---- Local API sensors (only when local access is configured) ----
         # Read coordinator.local_data, so they survive a cloud outage. Absent
@@ -3134,7 +3148,10 @@ def _redacted_snapshot(obj: Any) -> Any:
         snapshot = obj
     if isinstance(snapshot, dict):
         device = snapshot.get("device")
-        if isinstance(device, dict) and device.get("deviceType") in BACON_DEVICE_TYPES:
+        if isinstance(device, dict) and device.get("deviceType") in (
+            *BACON_DEVICE_TYPES,
+            "watersoftener",
+        ):
             snapshot = {
                 **snapshot,
                 "device": {
@@ -4249,6 +4266,96 @@ def _add_pending_sensors_later(
             async_add_entities(new)
 
     config_entry.async_on_unload(coordinator.async_add_listener(_async_add_present))
+
+
+SOFTENER_SENSORS = (
+    SensorEntityDescription(
+        key="sensor/saltLevel",
+        translation_key="softener_salt_level",
+        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+    ),
+    SensorEntityDescription(
+        key="sensor/availableWater",
+        translation_key="softener_available_water",
+        device_class=SensorDeviceClass.VOLUME_STORAGE,
+        native_unit_of_measurement=UnitOfVolume.LITERS,
+        state_class=SensorStateClass.MEASUREMENT,
+    ),
+    SensorEntityDescription(
+        key="sensor/waterFlow",
+        translation_key="softener_water_flow",
+        device_class=SensorDeviceClass.VOLUME_FLOW_RATE,
+        native_unit_of_measurement=UnitOfVolumeFlowRate.LITERS_PER_MINUTE,
+        state_class=SensorStateClass.MEASUREMENT,
+    ),
+    SensorEntityDescription(
+        key="regeneration/timeUntilNext",
+        translation_key="softener_time_until_regeneration",
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.DAYS,
+        state_class=SensorStateClass.MEASUREMENT,
+    ),
+    SensorEntityDescription(
+        key="regeneration/totalProgressStatus",
+        translation_key="softener_regeneration_progress",
+        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+    ),
+)
+
+
+def _add_softener_entities(
+    coordinator, config_entry, async_add_entities, entities, descriptions, entity_class
+) -> None:
+    """Discover each sensor or flag once, even after a partial first response."""
+    pending = []
+    for description in descriptions:
+        _add_or_defer(
+            (
+                lambda key=description.key: key in coordinator.data.readings,
+                partial(entity_class, coordinator, description),
+            ),
+            entities,
+            pending,
+        )
+    if pending:
+        _add_pending_sensors_later(
+            coordinator, config_entry, pending, async_add_entities
+        )
+
+
+class BoschComWaterSoftenerEntity(
+    CoordinatorEntity[BoschComModuleCoordinatorWaterSoftener]
+):
+    """Base for the softener's measurements and on/off states."""
+
+    _attr_has_entity_name = True
+    _attr_should_poll = False
+
+    def __init__(self, coordinator, description) -> None:
+        super().__init__(coordinator)
+        self.entity_description = description
+        self._attr_device_info = coordinator.device_info
+        self._attr_unique_id = (
+            f"{coordinator.unique_id}-sw1-{description.key.replace('/', '-')}"
+        )
+
+    @property
+    def available(self) -> bool:
+        """A missing field in a partial response affects only its own entity."""
+        return (
+            super().available
+            and self.entity_description.key in self.coordinator.data.readings
+        )
+
+
+class BoschComWaterSoftenerSensor(BoschComWaterSoftenerEntity, SensorEntity):
+    """One current Aqua measurement."""
+
+    @property
+    def native_value(self) -> float | None:
+        return self.coordinator.data.readings.get(self.entity_description.key)
 
 
 def _local_optional_candidates(coordinator, config_entry) -> list[_PendingSensor]:

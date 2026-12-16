@@ -16,12 +16,19 @@ A Home Assistant custom integration for Bosch HomeCom Easy-connected appliances.
 | **ICOM** | IVT Aero Series, Bosch Compress 7000i/7001i AW heat pumps |
 | **RRC2** | Bosch thermostats (CT200) |
 | **WDDW2** | Hydronext 5700s water heaters |
+| **watersoftener** | Bosch Aqua 8000i S water softener (read-only) |
 | **Commodule** | Wallbox 7000i EV chargers |
 | **bacon_rac** | Matter-commissioned ACs, including Midea-based units (Climate 3000i/5000i/6000i/7000i) |
 | **bacon_ap** | Matter-commissioned air purifiers (Air 4000i) |
 | **bacon_dh** | Matter-commissioned dehumidifiers (Dry 4000i / 6000i / 8000i) |
 
 :exclamation: **Midea-based ACs commissioned over Matter are supported as `bacon_rac` devices, Air 4000i air purifiers as `bacon_ap` and Dry 4000i / 6000i / 8000i dehumidifiers as `bacon_dh`. All show up in the device list as `bacon_rac` — the type is only known once the integration connects — so select the purifier or dehumidifier as you would an AC. If you see no devices after setup, those devices are not supported.**
+
+### Aqua 8000i S
+
+Select the device listed as `watersoftener` during setup. If it was already selected, reload the integration after updating. The integration reads salt level, available soft water, water flow, time until the next regeneration, regeneration progress, and the regeneration and holiday mode flags. It adds each entity when the device first reports a valid value. The regeneration flag reflects Bosch's `enabled` field. It does not indicate the current phase.
+
+Verified against the `8000iS26L` API (appliance firmware 8.5). No commands are sent to start regeneration or change holiday mode.
 
 ## Installation
 

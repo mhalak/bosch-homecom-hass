@@ -292,6 +292,21 @@
       }
     },
     "sensor": {
+      "softener_salt_level": {
+        "name": "Salt level"
+      },
+      "softener_available_water": {
+        "name": "Available soft water"
+      },
+      "softener_water_flow": {
+        "name": "Water flow"
+      },
+      "softener_time_until_regeneration": {
+        "name": "Time until next regeneration"
+      },
+      "softener_regeneration_progress": {
+        "name": "Regeneration progress"
+      },
       "hc": {
         "name": "{circuit} status",
         "state": {
@@ -839,6 +854,12 @@
       }
     },
     "binary_sensor": {
+      "softener_holiday_mode": {
+        "name": "Holiday mode"
+      },
+      "softener_regeneration_enabled": {
+        "name": "Regeneration enabled"
+      },
       "local_primary_flow_low": {
         "name": "Heat source flow below measuring range"
       },

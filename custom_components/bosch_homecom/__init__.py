@@ -88,10 +88,12 @@ from .coordinator import (
     BoschComModuleCoordinatorK40,
     BoschComModuleCoordinatorRac,
     BoschComModuleCoordinatorRrc2,
+    BoschComModuleCoordinatorWaterSoftener,
     BoschComModuleCoordinatorWddw2,
 )
 from .diagnostics import TO_REDACT_RAW, _mask_serial, _redact_raw_snapshot
 from .statistics import zero_only_store
+from .watersoftener import HomeComWaterSoftener
 
 PLATFORMS: list[Platform] = [
     Platform.BINARY_SENSOR,
@@ -344,6 +346,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                     auth_provider,
                 )
             )
+        elif device["deviceType"] == "watersoftener":
+            coordinators.append(
+                BoschComModuleCoordinatorWaterSoftener(
+                    hass,
+                    HomeComWaterSoftener(
+                        websession, coordinator_options, device_id, auth_provider
+                    ),
+                    device,
+                    firmware,
+                    entry,
+                    auth_provider,
+                )
+            )
         elif device["deviceType"] == "wddw2":
             coordinators.append(
                 BoschComModuleCoordinatorWddw2(
@@ -482,6 +497,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # Create a new Device for each coorodinator to represent each module
     for c in coordinators:
         dev_name = c.device["deviceId"]
+        dev_model = MODEL.get(c.device["deviceType"], c.device["deviceType"])
+        if c.device["deviceType"] == "watersoftener":
+            dev_model = c.device_info.get("model") or dev_model
         # Bacon devices carry a friendly name (customTitle) in their shadow;
         # the coordinator stores it on device_info once the first state arrives.
         if c.device["deviceType"] in BACON_DEVICE_TYPES:
@@ -493,7 +511,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             identifiers={(DOMAIN, c.device["deviceId"])},
             name=dev_name,
             manufacturer="Bosch",
-            model=MODEL.get(c.device["deviceType"], c.device["deviceType"]),
+            model=dev_model,
             sw_version=c.firmware,
         )
     # Module sub-devices hang off the appliance's device, which exists only now.
@@ -798,6 +816,10 @@ async def async_setup(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         targets: dict[str, tuple[Any, str]] = {}
         for entity_id in call.data["entity_id"]:
             coordinator, _ = _resolve_target(hass, entity_id)
+            if coordinator.device["deviceType"] == "watersoftener":
+                raise ServiceValidationError(
+                    f"{entity_id} belongs to a read-only water softener"
+                )
             if coordinator.device["deviceType"] in BACON_DEVICE_TYPES:
                 # Matter devices have no pointt gateway, so no clock to set.
                 raise ServiceValidationError(

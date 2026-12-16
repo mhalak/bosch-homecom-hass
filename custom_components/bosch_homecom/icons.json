@@ -6,6 +6,12 @@
             }
         },
         "binary_sensor": {
+            "softener_holiday_mode": {
+                "default": "mdi:palm-tree"
+            },
+            "softener_regeneration_enabled": {
+                "default": "mdi:water-sync"
+            },
             "wb_network": {
                 "default": "mdi:ethernet"
             },
@@ -37,6 +43,21 @@
             }
         },
         "sensor": {
+            "softener_salt_level": {
+                "default": "mdi:shaker-outline"
+            },
+            "softener_available_water": {
+                "default": "mdi:water-outline"
+            },
+            "softener_water_flow": {
+                "default": "mdi:waves"
+            },
+            "softener_time_until_regeneration": {
+                "default": "mdi:timer-outline"
+            },
+            "softener_regeneration_progress": {
+                "default": "mdi:progress-clock"
+            },
             "dhw_heating_active": {
                 "default": "mdi:heating-coil"
             },

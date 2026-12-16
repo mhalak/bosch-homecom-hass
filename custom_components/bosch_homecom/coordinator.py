@@ -103,6 +103,7 @@ from .const import (
 )
 from .diagnostics import _mask_serial
 from .statistics import async_import_energy, zero_only_store
+from .watersoftener import WaterSoftenerData
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -115,6 +116,7 @@ T = TypeVar(
     BHCDeviceRrc2,
     BHCDeviceWddw2,
     BHCDeviceCommodule,
+    WaterSoftenerData,
 )
 
 
@@ -343,6 +345,26 @@ class BoschComModuleCoordinatorGeneric(BoschComModuleCoordinatorBase[BHCDeviceGe
             firmware={},
             notifications=data.notifications,
         )
+
+
+class BoschComModuleCoordinatorWaterSoftener(
+    BoschComModuleCoordinatorBase[WaterSoftenerData]
+):
+    """Manage a Bosch Aqua softener with the standard auth and failure policy."""
+
+    def _build_device_data(self, data: WaterSoftenerData) -> WaterSoftenerData:
+        """Require a circuit response even if appliance metadata is available."""
+        if not data.readings:
+            raise UpdateFailed("No water softener readings in the bulk response")
+        if data.model:
+            self.device_info["model"] = (
+                f"Aqua 8000i S ({data.model})"
+                if data.model.startswith("8000iS")
+                else data.model
+            )
+        if data.appliance_firmware:
+            self.firmware = self.device_info["sw_version"] = data.appliance_firmware
+        return dataclasses.replace(data, device=self.device)
 
 
 class BoschComModuleCoordinatorRac(BoschComModuleCoordinatorBase[BHCDeviceRac]):

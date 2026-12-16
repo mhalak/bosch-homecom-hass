@@ -29,6 +29,7 @@ MODEL = {
     "k30": "Bosch boiler",
     "k40": "Bosch boiler",
     "wddw2": "Bosch Water Heater",
+    "watersoftener": "Bosch Water Softener",
     "icom": "Bosch Heat Pump",
     "rrc2": "Bosch Thermostat",
     "commodule": "Bosch EV Charger",

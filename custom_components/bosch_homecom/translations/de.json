@@ -293,6 +293,21 @@
       }
     },
     "sensor": {
+      "softener_salt_level": {
+        "name": "Salzstand"
+      },
+      "softener_available_water": {
+        "name": "Verfügbares Weichwasser"
+      },
+      "softener_water_flow": {
+        "name": "Wasserdurchfluss"
+      },
+      "softener_time_until_regeneration": {
+        "name": "Zeit bis zur nächsten Regeneration"
+      },
+      "softener_regeneration_progress": {
+        "name": "Regenerationsfortschritt"
+      },
       "hc": {
         "name": "{circuit} Status",
         "state": {
@@ -840,6 +855,12 @@
       }
     },
     "binary_sensor": {
+      "softener_holiday_mode": {
+        "name": "Urlaubsmodus"
+      },
+      "softener_regeneration_enabled": {
+        "name": "Regeneration aktiviert"
+      },
       "local_primary_flow_low": {
         "name": "Volumenstrom Wärmeerzeuger unter Messbereich"
       },

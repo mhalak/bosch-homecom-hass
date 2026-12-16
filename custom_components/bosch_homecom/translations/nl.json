@@ -291,6 +291,21 @@
       }
     },
     "sensor": {
+      "softener_salt_level": {
+        "name": "Zoutniveau"
+      },
+      "softener_available_water": {
+        "name": "Beschikbaar zacht water"
+      },
+      "softener_water_flow": {
+        "name": "Waterdebiet"
+      },
+      "softener_time_until_regeneration": {
+        "name": "Tijd tot volgende regeneratie"
+      },
+      "softener_regeneration_progress": {
+        "name": "Voortgang regeneratie"
+      },
       "hc": {
         "name": "{circuit} status",
         "state": {
@@ -838,6 +853,12 @@
       }
     },
     "binary_sensor": {
+      "softener_holiday_mode": {
+        "name": "Vakantiemodus"
+      },
+      "softener_regeneration_enabled": {
+        "name": "Regeneratie ingeschakeld"
+      },
       "local_primary_flow_low": {
         "name": "Debiet warmtebron onder meetbereik"
       },
