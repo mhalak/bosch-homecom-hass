@@ -1,14 +1,19 @@
 """Aqua 8000i S bulk responses, discovery and state updates."""
 
+import asyncio
 from unittest.mock import AsyncMock, patch
 
-from homeassistant.const import CONF_TOKEN, STATE_UNAVAILABLE
+from homeassistant.const import CONF_TOKEN, EVENT_LOGBOOK_ENTRY, STATE_UNAVAILABLE
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.update_coordinator import UpdateFailed
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    async_capture_events,
+)
 
+from custom_components.bosch_homecom import async_remove_entry
 from custom_components.bosch_homecom.const import (
     CONF_DEVICES,
     CONF_REFRESH,
@@ -91,7 +96,7 @@ async def test_aqua_setup(hass, softener):
     assert device.model == "Aqua 8000i S (8000iS26L)"
     assert device.sw_version == "8.5"
     states = _states(hass, entry)
-    assert len(states) == 7
+    assert len(states) == 9
     for key, value, unit in (
         ("softener_salt_level", 44, "%"),
         ("softener_available_water", 3500, "L"),
@@ -116,11 +121,15 @@ async def test_aqua_setup(hass, softener):
 )
 async def test_partial_then_complete_then_partial(hass, softener):
     entry, coordinator, bulk = softener
-    assert set(_states(hass, entry)) == {"softener_salt_level"}
+    assert set(_states(hass, entry)) == {
+        "softener_salt_level",
+        "softener_log_salt_bag",
+        "softener_salt_added",
+    }
     bulk.return_value = SNAPSHOT
     await coordinator.async_refresh()
     await hass.async_block_till_done()
-    assert len(_states(hass, entry)) == 7
+    assert len(_states(hass, entry)) == 9
 
     bulk.return_value = {
         BASE + "sensor/waterFlow": {"value": 1.5, "unitOfMeasure": "l/min"},
@@ -131,7 +140,7 @@ async def test_partial_then_complete_then_partial(hass, softener):
     await hass.async_block_till_done()
     assert all(path.startswith(BASE) for path in bulk.await_args.args[1])
     states = _states(hass, entry)
-    assert len(states) == 7
+    assert len(states) == 9
     assert float(states["softener_water_flow"].state) == 1.5
     assert states["softener_holiday_mode"].state == "on"
     assert states["softener_salt_level"].state == STATE_UNAVAILABLE
@@ -148,7 +157,10 @@ async def test_no_readings_holds_then_fails_and_recovers(hass, softener):
     await coordinator.async_refresh()
     assert not coordinator.last_update_success
     assert isinstance(coordinator.last_exception, UpdateFailed)
-    assert all(s.state == STATE_UNAVAILABLE for s in _states(hass, entry).values())
+    states = _states(hass, entry)
+    assert states.pop("softener_salt_added").state == "0"
+    assert states.pop("softener_log_salt_bag").state != STATE_UNAVAILABLE
+    assert all(state.state == STATE_UNAVAILABLE for state in states.values())
     bulk.return_value = SNAPSHOT
     await coordinator.async_refresh()
     assert coordinator.last_update_success
@@ -183,3 +195,76 @@ async def test_softener_is_read_only(hass, softener):
             DOMAIN, "set_date_time", {"entity_id": entity_id}, blocking=True
         )
     write.assert_not_awaited()
+
+
+async def _log_bag(hass, entry):
+    button = _states(hass, entry)["softener_log_salt_bag"]
+    await hass.services.async_call(
+        "button", "press", {"entity_id": button.entity_id}, blocking=True
+    )
+
+
+async def test_manual_salt_bag_event_and_total(hass, softener):
+    entry, coordinator, bulk = softener
+    events = async_capture_events(hass, "bosch_homecom_salt_refilled")
+    logs = async_capture_events(hass, EVENT_LOGBOOK_ENTRY)
+    states = _states(hass, entry)
+    sensor = states["softener_salt_added"]
+    assert sensor.state == "0"
+    assert sensor.attributes["state_class"] == "total_increasing"
+    assert sensor.attributes["unit_of_measurement"] == "kg"
+    assert sensor.attributes["last_refill"] is None
+    device = dr.async_get(hass).async_get_device(identifiers={(DOMAIN, DEVICE_ID)})
+    with patch.object(coordinator.bhc, "async_action_universal_put") as write:
+        await _log_bag(hass, entry)
+        await hass.async_block_till_done()
+        write.assert_not_awaited()
+    bulk.assert_awaited_once()
+    button_id = states["softener_log_salt_bag"].entity_id
+    assert [event.data for event in events] == [
+        {"entity_id": button_id, "device_id": device.id, "added_kg": 20, "total_kg": 20}
+    ]
+    assert len(logs) == 1
+    assert logs[0].data["entity_id"] == button_id
+    assert "+20 kg" in logs[0].data["message"]
+    after = hass.states.get(sensor.entity_id)
+    assert after.state == "20"
+    assert after.attributes["last_refill"]
+    # No automatic double-count when the physical level catches up.
+    bulk.return_value = {BASE + "sensor/saltLevel": {"value": 99, "unitOfMeasure": "%"}}
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+    assert hass.states.get(sensor.entity_id).state == "20"
+    assert len(events) == 1
+
+
+async def test_two_bags_survive_reload_without_replaying(hass, softener, hass_storage):
+    entry, _, _ = softener
+    events = async_capture_events(hass, "bosch_homecom_salt_refilled")
+    await asyncio.gather(_log_bag(hass, entry), _log_bag(hass, entry))
+    await hass.async_block_till_done()
+    sensor = _states(hass, entry)["softener_salt_added"]
+    assert sensor.state == "40"
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    restored = hass.states.get(sensor.entity_id)
+    assert restored.state == "40"
+    assert restored.attributes["last_refill"] == sensor.attributes["last_refill"]
+    assert [event.data["total_kg"] for event in events] == [20, 40]
+    key = f"{DOMAIN}.{entry.entry_id}.{DEVICE_ID}.salt_refills"
+    assert hass_storage[key]["data"]["total_kg"] == 40
+    await async_remove_entry(hass, entry)
+    assert key not in hass_storage
+
+
+async def test_bag_during_cloud_outage(hass, softener):
+    entry, coordinator, bulk = softener
+    bulk.return_value = None
+    for _ in range(MAX_CLOUD_FAILURES_HELD + 1):
+        await coordinator.async_refresh()
+    assert not coordinator.last_update_success
+    await _log_bag(hass, entry)
+    await hass.async_block_till_done()
+    states = _states(hass, entry)
+    assert states["softener_salt_added"].state == "20"
+    assert states["softener_salt_level"].state == STATE_UNAVAILABLE

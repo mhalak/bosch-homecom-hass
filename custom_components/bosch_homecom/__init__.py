@@ -93,7 +93,7 @@ from .coordinator import (
 )
 from .diagnostics import TO_REDACT_RAW, _mask_serial, _redact_raw_snapshot
 from .statistics import zero_only_store
-from .watersoftener import HomeComWaterSoftener
+from .watersoftener import HomeComWaterSoftener, salt_refill_store
 
 PLATFORMS: list[Platform] = [
     Platform.BINARY_SENSOR,
@@ -592,9 +592,11 @@ async def async_remove_config_entry_device(
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Delete the zero-only counters the statistics import stored per device."""
+    """Delete per-device counters when the integration entry is removed."""
     for key in entry.data.get(CONF_DEVICES) or {}:
-        device_id = key.rpartition("_")[0]
+        device_id, _, device_type = key.rpartition("_")
+        if device_type == "watersoftener":
+            await salt_refill_store(hass, entry.entry_id, device_id).async_remove()
         await zero_only_store(hass, entry.entry_id, device_id).async_remove()
 
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from homeassistant import config_entries, core
 from homeassistant.components.button import ButtonEntity
+from homeassistant.const import EVENT_LOGBOOK_ENTRY
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -15,7 +16,9 @@ from .coordinator import (
     BoschComModuleCoordinatorCommodule,
     BoschComModuleCoordinatorIcom,
     BoschComModuleCoordinatorK40,
+    BoschComModuleCoordinatorWaterSoftener,
 )
+from .watersoftener import EVENT_SALT_REFILLED, SALT_BAG_KG
 
 PARALLEL_UPDATES = 1
 
@@ -25,10 +28,12 @@ async def async_setup_entry(
     config_entry: config_entries.ConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """Set up the BoschCom wallbox charging buttons."""
+    """Set up Bosch HomeCom buttons."""
     coordinators = config_entry.runtime_data
     entities: list[ButtonEntity] = []
     for coordinator in coordinators:
+        if coordinator.data.device["deviceType"] == "watersoftener":
+            entities.append(BoschComSaltRefillButton(coordinator))
         if coordinator.data.device["deviceType"] == "commodule":
             for cp in coordinator.data.charge_points or []:
                 cp_id = cp["id"].split("/")[-1]
@@ -64,6 +69,43 @@ async def async_setup_entry(
             entities.append(BoschComBaconFilterResetButton(coordinator))
 
     async_add_entities(entities)
+
+
+class BoschComSaltRefillButton(ButtonEntity):
+    """Log a bag locally, including during a cloud outage."""
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "softener_log_salt_bag"
+
+    def __init__(self, coordinator: BoschComModuleCoordinatorWaterSoftener) -> None:
+        self._coordinator = coordinator
+        self._attr_device_info = coordinator.device_info
+        self._attr_unique_id = f"{coordinator.unique_id}-sw1-log-salt-bag"
+
+    async def async_press(self) -> None:
+        """Record one bag and notify automations for this Home Assistant device."""
+        context = self._context
+        device_id = self.registry_entry.device_id
+        total = await self._coordinator.async_record_salt_bag()
+        self.hass.bus.async_fire(
+            EVENT_SALT_REFILLED,
+            {
+                "entity_id": self.entity_id,
+                "device_id": device_id,
+                "added_kg": SALT_BAG_KG,
+                "total_kg": total,
+            },
+            context=context,
+        )
+        self.hass.bus.async_fire(
+            EVENT_LOGBOOK_ENTRY,
+            {
+                "entity_id": self.entity_id,
+                "name": self.name,
+                "message": f"+{SALT_BAG_KG} kg ({total} kg)",
+            },
+            context=context,
+        )
 
 
 class BoschComCommoduleAuthenticateButton(CoordinatorEntity, ButtonEntity):

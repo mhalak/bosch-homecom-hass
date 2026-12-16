@@ -291,6 +291,9 @@
       }
     },
     "sensor": {
+      "softener_salt_added": {
+        "name": "Totaal toegevoegd zout"
+      },
       "softener_salt_level": {
         "name": "Zoutniveau"
       },
@@ -956,6 +959,9 @@
       }
     },
     "button": {
+      "softener_log_salt_bag": {
+        "name": "20 kg zout bijvullen registreren"
+      },
       "wb_authenticate": {
         "name": "Laden authenticeren"
       },

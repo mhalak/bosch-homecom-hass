@@ -103,7 +103,7 @@ from .const import (
 )
 from .diagnostics import _mask_serial
 from .statistics import async_import_energy, zero_only_store
-from .watersoftener import WaterSoftenerData
+from .watersoftener import SALT_BAG_KG, WaterSoftenerData, salt_refill_store
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -351,6 +351,26 @@ class BoschComModuleCoordinatorWaterSoftener(
     BoschComModuleCoordinatorBase[WaterSoftenerData]
 ):
     """Manage a Bosch Aqua softener with the standard auth and failure policy."""
+
+    async def _async_setup(self) -> None:
+        """Restore the local counter once, independently of cloud snapshots."""
+        self._salt_store = salt_refill_store(
+            self.hass, self.entry.entry_id, self.unique_id
+        )
+        self._salt_lock = asyncio.Lock()
+        saved = await self._salt_store.async_load() or {}
+        self.salt_added_kg: int = saved.get("total_kg", 0)
+        self.last_salt_refill: str | None = saved.get("last_refill")
+
+    async def async_record_salt_bag(self) -> int:
+        """Count each manual press once, even when two bags are logged together."""
+        async with self._salt_lock:
+            total = self.salt_added_kg + SALT_BAG_KG
+            now = dt_util.utcnow().isoformat()
+            await self._salt_store.async_save({"total_kg": total, "last_refill": now})
+            self.salt_added_kg = total
+            self.last_salt_refill = now
+            return total
 
     def _build_device_data(self, data: WaterSoftenerData) -> WaterSoftenerData:
         """Require a circuit response even if appliance metadata is available."""

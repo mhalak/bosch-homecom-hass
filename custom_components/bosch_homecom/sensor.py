@@ -24,6 +24,7 @@ from homeassistant.const import (
     PERCENTAGE,
     UnitOfEnergy,
     UnitOfFrequency,
+    UnitOfMass,
     UnitOfPower,
     UnitOfPressure,
     UnitOfTemperature,
@@ -31,7 +32,7 @@ from homeassistant.const import (
     UnitOfVolume,
     UnitOfVolumeFlowRate,
 )
-from homeassistant.core import callback
+from homeassistant.core import Event, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -77,6 +78,7 @@ from .local_sensor import (
     BoschComLocalSourceSensor,
     _state_values,
 )
+from .watersoftener import EVENT_SALT_REFILLED
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -104,6 +106,7 @@ async def async_setup_entry(
         device_type = coordinator.data.device.get("deviceType")
 
         if device_type == "watersoftener":
+            entities.append(BoschComSaltAddedSensor(coordinator))
             _add_softener_entities(
                 coordinator,
                 config_entry,
@@ -4266,6 +4269,42 @@ def _add_pending_sensors_later(
             async_add_entities(new)
 
     config_entry.async_on_unload(coordinator.async_add_listener(_async_add_present))
+
+
+class BoschComSaltAddedSensor(SensorEntity):
+    """Cumulative mass logged by the user, independent of cloud availability."""
+
+    _attr_has_entity_name = True
+    _attr_should_poll = False
+    _attr_translation_key = "softener_salt_added"
+    _attr_device_class = SensorDeviceClass.WEIGHT
+    _attr_native_unit_of_measurement = UnitOfMass.KILOGRAMS
+    _attr_state_class = SensorStateClass.TOTAL_INCREASING
+
+    def __init__(self, coordinator: BoschComModuleCoordinatorWaterSoftener) -> None:
+        self._coordinator = coordinator
+        self._attr_device_info = coordinator.device_info
+        self._attr_unique_id = f"{coordinator.unique_id}-sw1-salt-added"
+
+    async def async_added_to_hass(self) -> None:
+        """Only subscribe while the counter is enabled."""
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            self.hass.bus.async_listen(EVENT_SALT_REFILLED, self._refill_logged)
+        )
+
+    @callback
+    def _refill_logged(self, event: Event) -> None:
+        if event.data.get("device_id") == self.registry_entry.device_id:
+            self.async_write_ha_state()
+
+    @property
+    def native_value(self) -> int:
+        return self._coordinator.salt_added_kg
+
+    @property
+    def extra_state_attributes(self) -> dict[str, str | None]:
+        return {"last_refill": self._coordinator.last_salt_refill}
 
 
 SOFTENER_SENSORS = (

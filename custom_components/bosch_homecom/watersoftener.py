@@ -5,7 +5,22 @@ from __future__ import annotations
 from dataclasses import dataclass
 import math
 
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.storage import Store
 from homecom_alt import BHCDeviceGeneric, HomeComGeneric
+
+from .const import DOMAIN
+
+SALT_BAG_KG = 20
+EVENT_SALT_REFILLED = f"{DOMAIN}_salt_refilled"
+
+
+def salt_refill_store(hass: HomeAssistant, entry_id: str, device_id: str) -> Store:
+    """Keep local bag totals separate from the appliance's salt level."""
+    return Store(
+        hass, 1, f"{DOMAIN}.{entry_id}.{device_id}.salt_refills", atomic_writes=True
+    )
+
 
 # The 8000i S reports the appliance model and firmware separately from the
 # gateway. Read those with the first snapshot, then poll only the circuit.

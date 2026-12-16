@@ -43,6 +43,9 @@
             }
         },
         "sensor": {
+            "softener_salt_added": {
+                "default": "mdi:weight-kilogram"
+            },
             "softener_salt_level": {
                 "default": "mdi:shaker-outline"
             },
@@ -99,6 +102,9 @@
             }
         },
         "button": {
+            "softener_log_salt_bag": {
+                "default": "mdi:plus-box-outline"
+            },
             "wb_start_charging": {
                 "default": "mdi:play"
             },

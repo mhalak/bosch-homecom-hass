@@ -291,6 +291,9 @@
       }
     },
     "sensor": {
+      "softener_salt_added": {
+        "name": "Total salt added"
+      },
       "softener_salt_level": {
         "name": "Salt level"
       },
@@ -956,6 +959,9 @@
       }
     },
     "button": {
+      "softener_log_salt_bag": {
+        "name": "Log a 20 kg salt refill"
+      },
       "wb_authenticate": {
         "name": "Authenticate Charging"
       },

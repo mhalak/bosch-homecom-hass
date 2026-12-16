@@ -293,6 +293,9 @@
       }
     },
     "sensor": {
+      "softener_salt_added": {
+        "name": "Insgesamt nachgefülltes Salz"
+      },
       "softener_salt_level": {
         "name": "Salzstand"
       },
@@ -958,6 +961,9 @@
       }
     },
     "button": {
+      "softener_log_salt_bag": {
+        "name": "20 kg Salz als nachgefüllt erfassen"
+      },
       "wb_authenticate": {
         "name": "Laden authentifizieren"
       },

@@ -30,6 +30,14 @@ Select the device listed as `watersoftener` during setup. If it was already sele
 
 Verified against the `8000iS26L` API (appliance firmware 8.5). No commands are sent to start regeneration or change holiday mode.
 
+#### Logging salt refills
+
+Press **Log a 20 kg salt refill** once per bag. Two presses record 40 kg. The button only updates Home Assistant. Changes in the appliance's salt level never log a refill automatically.
+
+Each press adds a Logbook entry and fires the `bosch_homecom_salt_refilled` event with the Home Assistant `device_id`, button `entity_id`, `added_kg` (20) and `total_kg`. **Total salt added** starts at zero and keeps a separate total for each softener across restarts, with the last refill time in `last_refill`. Removing the integration entry clears its totals.
+
+Use the change in this total between two similar hopper levels to estimate consumption. If the level differs, part of the salt may still be in the hopper or may have come from an earlier refill.
+
 ## Installation
 
 ### Marketplace / HACS (Recommended)
