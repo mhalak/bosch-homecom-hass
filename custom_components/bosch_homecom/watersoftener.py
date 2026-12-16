@@ -1,4 +1,4 @@
-"""Read the Aqua soft-water circuit through homecom_alt's bulk API."""
+"""Bosch Aqua soft-water circuit resources and local events."""
 
 from __future__ import annotations
 
@@ -13,6 +13,11 @@ from .const import DOMAIN
 
 SALT_BAG_KG = 20
 EVENT_SALT_REFILLED = f"{DOMAIN}_salt_refilled"
+EVENT_REGENERATION_REQUESTED = f"{DOMAIN}_regeneration_requested"
+EVENT_REGENERATION_STARTED = f"{DOMAIN}_regeneration_started"
+REGENERATION = "regeneration/enabled"
+PROGRESS = "regeneration/totalProgressStatus"
+START_BUTTON_ID = "sw1-start-regeneration"
 
 
 def salt_refill_store(hass: HomeAssistant, entry_id: str, device_id: str) -> Store:
@@ -33,8 +38,8 @@ RESOURCES: dict[str, str | None] = {
     "sensor/availableWater": "l",
     "sensor/waterFlow": "l/min",
     "regeneration/timeUntilNext": "days",
-    "regeneration/totalProgressStatus": "%",
-    "regeneration/enabled": None,
+    PROGRESS: "%",
+    REGENERATION: None,
     "holidayMode/enabled": None,
 }
 
@@ -46,6 +51,7 @@ class WaterSoftenerData(BHCDeviceGeneric):
     readings: dict[str, float | bool]
     model: str | None
     appliance_firmware: str | None
+    regeneration_writable: bool
 
 
 def _reading(node: object, unit: str | None) -> float | bool | None:
@@ -79,6 +85,12 @@ class HomeComWaterSoftener(HomeComGeneric):
     _model: str | None = None
     _firmware: str | None = None
 
+    async def async_start_regeneration(self, device_id: str) -> None:
+        """Request one regeneration using the only value advertised by Aqua."""
+        await self.async_action_universal_put(
+            device_id, "/resource" + CIRCUIT + REGENERATION, "on"
+        )
+
     async def async_update(self, device_id: str) -> WaterSoftenerData:
         """Fetch all current readings in a single request."""
         paths = [CIRCUIT + key for key in RESOURCES]
@@ -94,6 +106,7 @@ class HomeComWaterSoftener(HomeComGeneric):
             for key, unit in RESOURCES.items()
             if (value := _reading(response.get(CIRCUIT + key), unit)) is not None
         }
+        command = response.get(CIRCUIT + REGENERATION)
         return WaterSoftenerData(
             device=device_id,
             firmware=[],
@@ -101,4 +114,10 @@ class HomeComWaterSoftener(HomeComGeneric):
             readings=readings,
             model=self._model,
             appliance_firmware=self._firmware,
+            regeneration_writable=(
+                isinstance(command, dict)
+                and command.get("writeable") == 1
+                and isinstance(command.get("allowedValues"), list)
+                and "on" in command["allowedValues"]
+            ),
         )

@@ -18,7 +18,7 @@ from .coordinator import (
     BoschComModuleCoordinatorK40,
     BoschComModuleCoordinatorWaterSoftener,
 )
-from .watersoftener import EVENT_SALT_REFILLED, SALT_BAG_KG
+from .watersoftener import EVENT_SALT_REFILLED, SALT_BAG_KG, START_BUTTON_ID
 
 PARALLEL_UPDATES = 1
 
@@ -34,6 +34,7 @@ async def async_setup_entry(
     for coordinator in coordinators:
         if coordinator.data.device["deviceType"] == "watersoftener":
             entities.append(BoschComSaltRefillButton(coordinator))
+            entities.append(BoschComStartRegenerationButton(coordinator))
         if coordinator.data.device["deviceType"] == "commodule":
             for cp in coordinator.data.charge_points or []:
                 cp_id = cp["id"].split("/")[-1]
@@ -69,6 +70,27 @@ async def async_setup_entry(
             entities.append(BoschComBaconFilterResetButton(coordinator))
 
     async_add_entities(entities)
+
+
+class BoschComStartRegenerationButton(
+    CoordinatorEntity[BoschComModuleCoordinatorWaterSoftener], ButtonEntity
+):
+    """Request a regeneration when the softener reports it can start."""
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "softener_start_regeneration"
+
+    def __init__(self, coordinator: BoschComModuleCoordinatorWaterSoftener) -> None:
+        super().__init__(coordinator)
+        self._attr_device_info = coordinator.device_info
+        self._attr_unique_id = f"{coordinator.unique_id}-{START_BUTTON_ID}"
+
+    @property
+    def available(self) -> bool:
+        return self.coordinator.can_start_regeneration
+
+    async def async_press(self) -> None:
+        await self.coordinator.async_start_regeneration(self._context)
 
 
 class BoschComSaltRefillButton(ButtonEntity):

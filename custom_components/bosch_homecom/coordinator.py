@@ -11,16 +11,21 @@ import re
 from typing import Any, TypeVar
 
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntry
-from homeassistant.const import CONF_TOKEN
+from homeassistant.const import CONF_TOKEN, EVENT_LOGBOOK_ENTRY, Platform
 from homeassistant.core import (
     CALLBACK_TYPE,
     DOMAIN as HOMEASSISTANT_DOMAIN,
+    Context,
     HomeAssistant,
     callback,
 )
 from homeassistant.data_entry_flow import UnknownFlow
-from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import device_registry as dr, issue_registry as ir
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers import (
+    device_registry as dr,
+    entity_registry as er,
+    issue_registry as ir,
+)
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.event import async_track_point_in_utc_time
@@ -103,7 +108,16 @@ from .const import (
 )
 from .diagnostics import _mask_serial
 from .statistics import async_import_energy, zero_only_store
-from .watersoftener import SALT_BAG_KG, WaterSoftenerData, salt_refill_store
+from .watersoftener import (
+    EVENT_REGENERATION_REQUESTED,
+    EVENT_REGENERATION_STARTED,
+    PROGRESS,
+    REGENERATION,
+    SALT_BAG_KG,
+    START_BUTTON_ID,
+    WaterSoftenerData,
+    salt_refill_store,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -361,6 +375,111 @@ class BoschComModuleCoordinatorWaterSoftener(
         saved = await self._salt_store.async_load() or {}
         self.salt_added_kg: int = saved.get("total_kg", 0)
         self.last_salt_refill: str | None = saved.get("last_refill")
+        self._start_lock = asyncio.Lock()
+        self._regenerating: bool | None = None
+        self._request_until: datetime | None = None
+        self._request_context: Context | None = None
+
+    @property
+    def _request_pending(self) -> bool:
+        return (
+            self._request_until is not None and dt_util.utcnow() < self._request_until
+        )
+
+    @property
+    def can_start_regeneration(self) -> bool:
+        """Require a current idle snapshot and explicit permission from Bosch."""
+        return (
+            self.last_update_success
+            and not self._held_failures
+            and not self._request_pending
+            and self.data.regeneration_writable
+            and self.data.readings.get(REGENERATION) is False
+            and self.data.readings.get(PROGRESS) == 0
+        )
+
+    async def async_start_regeneration(self, context: Context | None) -> None:
+        """Recheck the device immediately before sending a single start command."""
+        if self._start_lock.locked() or self._request_pending:
+            raise ServiceValidationError("A regeneration request is already pending")
+        async with self._start_lock:
+            await self.async_refresh()
+            if not self.can_start_regeneration:
+                raise ServiceValidationError(
+                    "The softener is not ready for regeneration"
+                )
+            try:
+                await self.bhc.async_start_regeneration(self.unique_id)
+            except (
+                ApiError,
+                AuthFailedError,
+                RetryError,
+                NotRespondingError,
+                TimeoutError,
+            ) as err:
+                raise HomeAssistantError(
+                    "Could not confirm the regeneration request"
+                ) from err
+            # A successful write acknowledges the request only. Bound the time
+            # during which a later cycle can be attributed to this button.
+            self._request_until = dt_util.utcnow() + timedelta(minutes=5)
+            self._request_context = context
+            self._regeneration_event(
+                EVENT_REGENERATION_REQUESTED, "home_assistant", context
+            )
+            await self.async_request_refresh()
+
+    @callback
+    def _observe_regeneration(self, data: WaterSoftenerData) -> None:
+        """Watch for real progress. Ignore incomplete reads and startup mid-cycle."""
+        progress = data.readings.get(PROGRESS)
+        if progress is None:
+            return
+        if progress == 100 or (
+            progress == 0 and data.readings.get(REGENERATION) is False
+        ):
+            self._regenerating = False
+        elif 0 < progress < 100:
+            if self._regenerating is False:
+                pending = self._request_pending
+                self._regeneration_event(
+                    EVENT_REGENERATION_STARTED,
+                    "home_assistant" if pending else "external",
+                    self._request_context if pending else None,
+                )
+            self._regenerating = True
+            self._request_until = None
+            self._request_context = None
+
+    @callback
+    def _regeneration_event(
+        self, event_type: str, source: str, context: Context | None
+    ) -> None:
+        """Publish HA identifiers only. Detection also works with a disabled button."""
+        device = _async_registry_device(self.hass, self.entry, self.unique_id)
+        if device is None:
+            return
+        entity_id = er.async_get(self.hass).async_get_entity_id(
+            Platform.BUTTON, DOMAIN, f"{self.unique_id}-{START_BUTTON_ID}"
+        )
+        target = {"entity_id": entity_id} if entity_id else {}
+        self.hass.bus.async_fire(
+            event_type,
+            {"device_id": device.id, **target, "source": source},
+            context=context,
+        )
+        if event_type == EVENT_REGENERATION_STARTED:
+            origin = "Home Assistant" if source == "home_assistant" else "external"
+            self.hass.bus.async_fire(
+                EVENT_LOGBOOK_ENTRY,
+                {
+                    **target,
+                    "domain": DOMAIN,
+                    "name": device.name_by_user or device.model or "Bosch Aqua",
+                    "message": f"Regeneration started ({origin})",
+                },
+                context=context,
+            )
 
     async def async_record_salt_bag(self) -> int:
         """Count each manual press once, even when two bags are logged together."""
@@ -384,6 +503,7 @@ class BoschComModuleCoordinatorWaterSoftener(
             )
         if data.appliance_firmware:
             self.firmware = self.device_info["sw_version"] = data.appliance_firmware
+        self._observe_regeneration(data)
         return dataclasses.replace(data, device=self.device)
 
 

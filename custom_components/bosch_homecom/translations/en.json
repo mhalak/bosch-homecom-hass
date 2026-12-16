@@ -959,6 +959,9 @@
       }
     },
     "button": {
+      "softener_start_regeneration": {
+        "name": "Start regeneration"
+      },
       "softener_log_salt_bag": {
         "name": "Log a 20 kg salt refill"
       },

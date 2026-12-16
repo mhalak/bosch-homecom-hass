@@ -747,6 +747,7 @@ Pairing/unpairing the RRC gateway itself uses `POST gateways/` and `DELETE gatew
 |--------|------|-------------|
 | GET | `/swCircuits/sw1/holidayMode/enabled` | Holiday mode |
 | GET | `/swCircuits/sw1/regeneration/enabled` | Regeneration enabled |
+| PUT | `/swCircuits/sw1/regeneration/enabled` | Request regeneration with `{"value":"on"}` when advertised as writable. Value confirmed from metadata, write tested with mocks. |
 | GET | `/swCircuits/sw1/regeneration/phase` | Current phase |
 | GET | `/swCircuits/sw1/regeneration/singleRegAppoint` | Single regen appointment |
 | GET | `/swCircuits/sw1/regeneration/timeUntilNext` | Time until next regen |

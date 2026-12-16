@@ -820,7 +820,7 @@ async def async_setup(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             coordinator, _ = _resolve_target(hass, entity_id)
             if coordinator.device["deviceType"] == "watersoftener":
                 raise ServiceValidationError(
-                    f"{entity_id} belongs to a read-only water softener"
+                    f"{entity_id} belongs to a water softener without clock control"
                 )
             if coordinator.device["deviceType"] in BACON_DEVICE_TYPES:
                 # Matter devices have no pointt gateway, so no clock to set.

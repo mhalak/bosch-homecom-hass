@@ -4,9 +4,10 @@ import asyncio
 from unittest.mock import AsyncMock, patch
 
 from homeassistant.const import CONF_TOKEN, EVENT_LOGBOOK_ENTRY, STATE_UNAVAILABLE
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.update_coordinator import UpdateFailed
+from homecom_alt import ApiError
 import pytest
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
@@ -37,7 +38,8 @@ SNAPSHOT = {
     BASE + "sensor/waterFlow": {"value": 0.0, "unitOfMeasure": "l/min"},
     BASE + "regeneration/timeUntilNext": {"value": 2, "unitOfMeasure": "days"},
     BASE + "regeneration/totalProgressStatus": {"value": 0, "unitOfMeasure": "%"},
-    BASE + "regeneration/enabled": {"value": "off", "allowedValues": ["on"]},
+    BASE
+    + "regeneration/enabled": {"value": "off", "allowedValues": ["on"], "writeable": 1},
     BASE + "holidayMode/enabled": {"value": "off", "allowedValues": ["on", "off"]},
 }
 
@@ -96,7 +98,8 @@ async def test_aqua_setup(hass, softener):
     assert device.model == "Aqua 8000i S (8000iS26L)"
     assert device.sw_version == "8.5"
     states = _states(hass, entry)
-    assert len(states) == 9
+    assert len(states) == 10
+    assert states["softener_start_regeneration"].state != STATE_UNAVAILABLE
     for key, value, unit in (
         ("softener_salt_level", 44, "%"),
         ("softener_available_water", 3500, "L"),
@@ -125,11 +128,18 @@ async def test_partial_then_complete_then_partial(hass, softener):
         "softener_salt_level",
         "softener_log_salt_bag",
         "softener_salt_added",
+        "softener_start_regeneration",
     }
+    assert (
+        _states(hass, entry)["softener_start_regeneration"].state == STATE_UNAVAILABLE
+    )
     bulk.return_value = SNAPSHOT
     await coordinator.async_refresh()
     await hass.async_block_till_done()
-    assert len(_states(hass, entry)) == 9
+    assert len(_states(hass, entry)) == 10
+    assert (
+        _states(hass, entry)["softener_start_regeneration"].state != STATE_UNAVAILABLE
+    )
 
     bulk.return_value = {
         BASE + "sensor/waterFlow": {"value": 1.5, "unitOfMeasure": "l/min"},
@@ -140,7 +150,7 @@ async def test_partial_then_complete_then_partial(hass, softener):
     await hass.async_block_till_done()
     assert all(path.startswith(BASE) for path in bulk.await_args.args[1])
     states = _states(hass, entry)
-    assert len(states) == 9
+    assert len(states) == 10
     assert float(states["softener_water_flow"].state) == 1.5
     assert states["softener_holiday_mode"].state == "on"
     assert states["softener_salt_level"].state == STATE_UNAVAILABLE
@@ -183,13 +193,13 @@ async def test_invalid_values_are_not_zero_or_off(softener):
     assert coordinator.data.readings == {"regeneration/enabled": True}
 
 
-async def test_softener_is_read_only(hass, softener):
+async def test_softener_rejects_clock_changes(hass, softener):
     """The generic gateway clock action must not write through an Aqua sensor."""
     entry, coordinator, _ = softener
     entity_id = _states(hass, entry)["softener_salt_level"].entity_id
     with (
         patch.object(coordinator.bhc, "async_action_universal_put") as write,
-        pytest.raises(ServiceValidationError, match="read-only water softener"),
+        pytest.raises(ServiceValidationError, match="without clock control"),
     ):
         await hass.services.async_call(
             DOMAIN, "set_date_time", {"entity_id": entity_id}, blocking=True
@@ -268,3 +278,158 @@ async def test_bag_during_cloud_outage(hass, softener):
     states = _states(hass, entry)
     assert states["softener_salt_added"].state == "20"
     assert states["softener_salt_level"].state == STATE_UNAVAILABLE
+
+
+STARTED = "bosch_homecom_regeneration_started"
+REQUESTED = "bosch_homecom_regeneration_requested"
+ENABLE = BASE + "regeneration/enabled"
+PROGRESS = BASE + "regeneration/totalProgressStatus"
+
+
+def _cycle(percent):
+    return {ENABLE: {"value": "on"}, PROGRESS: {"value": percent, "unitOfMeasure": "%"}}
+
+
+async def test_regeneration_button_and_confirmed_event(hass, softener):
+    entry, coordinator, bulk = softener
+    requested = async_capture_events(hass, REQUESTED)
+    started = async_capture_events(hass, STARTED)
+    logs = async_capture_events(hass, EVENT_LOGBOOK_ENTRY)
+    button = _states(hass, entry)["softener_start_regeneration"].entity_id
+    with patch.object(coordinator.bhc, "async_action_universal_put") as write:
+        await hass.services.async_call(
+            "button", "press", {"entity_id": button}, blocking=True
+        )
+        await hass.async_block_till_done()
+        write.assert_awaited_once_with(DEVICE_ID, "/resource" + ENABLE, "on")
+        assert len(requested) == 1
+        assert requested[0].data["entity_id"] == button
+        assert hass.states.get(button).state == STATE_UNAVAILABLE
+        with pytest.raises(ServiceValidationError, match="pending"):
+            await coordinator.async_start_regeneration(None)
+        write.assert_awaited_once()
+    bulk.return_value = _cycle(0)
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+    assert not started
+    for progress in (1, 25, 99):
+        bulk.return_value = _cycle(progress)
+        await coordinator.async_refresh()
+    await hass.async_block_till_done()
+    assert len(started) == 1
+    assert started[0].data == requested[0].data
+    assert started[0].data["source"] == "home_assistant"
+    assert (
+        started[0].data["device_id"] == er.async_get(hass).async_get(button).device_id
+    )
+    assert len(logs) == 1
+    assert "Regeneration started" in logs[0].data["message"]
+    assert hass.states.get(button).state == STATE_UNAVAILABLE
+    bulk.return_value = SNAPSHOT
+    await coordinator.async_refresh()
+    assert hass.states.get(button).state != STATE_UNAVAILABLE
+
+
+async def test_external_regeneration_once_per_cycle(hass, softener):
+    _, coordinator, bulk = softener
+    started = async_capture_events(hass, STARTED)
+    requested = async_capture_events(hass, REQUESTED)
+    for payload in (
+        _cycle(3),
+        None,
+        {ENABLE: {"value": "off"}},
+        _cycle(60),
+        _cycle(100),
+        SNAPSHOT,
+        _cycle(5),
+    ):
+        bulk.return_value = payload
+        await coordinator.async_refresh()
+    await hass.async_block_till_done()
+    assert not requested
+    assert [event.data["source"] for event in started] == ["external", "external"]
+
+
+async def test_concurrent_starts_send_only_one_http_put(hass, softener):
+    """Run the real homecom_alt write path as far as the mocked HTTP session."""
+    _, coordinator, _ = softener
+    sending = asyncio.Event()
+    finish = asyncio.Event()
+
+    async def delayed_response(*args, **kwargs):
+        sending.set()
+        await finish.wait()
+        return AsyncMock(status=204)
+
+    with patch.object(
+        coordinator.bhc._session, "request", side_effect=delayed_response
+    ) as request:
+        first = hass.async_create_task(coordinator.async_start_regeneration(None))
+        try:
+            await asyncio.wait_for(sending.wait(), timeout=3)
+            with pytest.raises(ServiceValidationError, match="pending"):
+                await coordinator.async_start_regeneration(None)
+        finally:
+            finish.set()
+            await first
+        request.assert_called_once()
+        method, url = request.call_args.args
+        assert method.lower() == "put"
+        assert url.endswith(f"/gateways/{DEVICE_ID}/resource{ENABLE}")
+        assert request.call_args.kwargs["json"] == {"value": "on"}
+
+
+@pytest.mark.parametrize("softener", [_cycle(20)], indirect=True)
+async def test_startup_during_regeneration_does_not_replay(hass, softener):
+    entry, coordinator, bulk = softener
+    started = async_capture_events(hass, STARTED)
+    assert (
+        _states(hass, entry)["softener_start_regeneration"].state == STATE_UNAVAILABLE
+    )
+    bulk.return_value = _cycle(45)
+    await coordinator.async_refresh()
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert not started
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        None,
+        _cycle(20),
+        {ENABLE: SNAPSHOT[ENABLE]},
+        {**SNAPSHOT, ENABLE: {**SNAPSHOT[ENABLE], "writeable": 0}},
+        {**SNAPSHOT, ENABLE: {**SNAPSHOT[ENABLE], "allowedValues": ["off"]}},
+    ],
+)
+async def test_recheck_blocks_unsafe_or_stale_request(hass, softener, reply):
+    _, coordinator, bulk = softener
+    bulk.return_value = reply
+    with patch.object(coordinator.bhc, "async_action_universal_put") as write:
+        with pytest.raises(ServiceValidationError):
+            await coordinator.async_start_regeneration(None)
+        write.assert_not_awaited()
+    assert not coordinator.can_start_regeneration
+
+
+async def test_failed_or_expired_request_never_claims_an_external_cycle(
+    hass, softener, freezer
+):
+    _, coordinator, bulk = softener
+    started = async_capture_events(hass, STARTED)
+    requested = async_capture_events(hass, REQUESTED)
+    with patch.object(
+        coordinator.bhc, "async_action_universal_put", side_effect=ApiError("403")
+    ):
+        with pytest.raises(HomeAssistantError):
+            await coordinator.async_start_regeneration(None)
+    assert not requested
+    with patch.object(coordinator.bhc, "async_action_universal_put"):
+        await coordinator.async_start_regeneration(None)
+    freezer.tick(301)
+    bulk.return_value = _cycle(10)
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+    assert len(requested) == 1
+    assert [event.data["source"] for event in started] == ["external"]

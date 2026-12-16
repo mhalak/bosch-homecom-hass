@@ -18,7 +18,7 @@ A Home Assistant custom integration for Bosch HomeCom Easy-connected appliances.
 | **ICOM** | IVT Aero Series, Bosch Compress 7000i/7001i AW heat pumps |
 | **RRC2** | Bosch thermostats (CT200) |
 | **WDDW2** | Hydronext 5700s water heaters |
-| **watersoftener** | Bosch Aqua 8000i S water softener (read-only) |
+| **watersoftener** | Bosch Aqua 8000i S water softener |
 | **Commodule** | Wallbox 7000i EV chargers |
 | **bacon_rac** | Matter-commissioned ACs, including Midea-based units (Climate 3000i/5000i/6000i/7000i) |
 | **bacon_ap** | Matter-commissioned air purifiers (Air 4000i) |
@@ -30,7 +30,16 @@ A Home Assistant custom integration for Bosch HomeCom Easy-connected appliances.
 
 Select the device listed as `watersoftener` during setup. If it was already selected, reload the integration after updating. The integration reads salt level, available soft water, water flow, time until the next regeneration, regeneration progress, and the regeneration and holiday mode flags. It adds each entity when the device first reports a valid value. The regeneration flag reflects Bosch's `enabled` field. It does not indicate the current phase.
 
-Verified against the `8000iS26L` API (appliance firmware 8.5). No commands are sent to start regeneration or change holiday mode.
+The readings and allowed command value were observed on an `8000iS26L` running firmware 8.5. Holiday mode is read-only.
+
+#### Regeneration
+
+**Start regeneration** requests a real cycle. Home Assistant checks for a fresh idle reading and permission to send `on` before writing. There is no stop command. The button is unavailable while running or waiting for the request to take effect. Check the appliance before retrying an unconfirmed request.
+
+- `bosch_homecom_regeneration_requested` fires after Bosch accepts the write.
+- `bosch_homecom_regeneration_started` and a Logbook entry record the first observed progress between 0 and 100 percent after idle. Reloading during a cycle does not replay the event. A cycle entirely between polls can be missed.
+
+Both events include the Home Assistant `device_id`, button `entity_id` when registered, and `source`. A cycle observed within five minutes of a successful button request is attributed to `home_assistant`. Other starts use `external`, which includes automatic cycles and starts from the appliance or Bosch app. Bosch does not identify which of those initiated the cycle.
 
 #### Logging salt refills
 

@@ -102,6 +102,9 @@
             }
         },
         "button": {
+            "softener_start_regeneration": {
+                "default": "mdi:water-sync"
+            },
             "softener_log_salt_bag": {
                 "default": "mdi:plus-box-outline"
             },

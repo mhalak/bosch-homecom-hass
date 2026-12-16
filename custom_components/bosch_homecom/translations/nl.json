@@ -959,6 +959,9 @@
       }
     },
     "button": {
+      "softener_start_regeneration": {
+        "name": "Regeneratie starten"
+      },
       "softener_log_salt_bag": {
         "name": "20 kg zout bijvullen registreren"
       },
