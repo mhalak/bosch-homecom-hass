@@ -17,7 +17,6 @@ EVENT_REGENERATION_REQUESTED = f"{DOMAIN}_regeneration_requested"
 EVENT_REGENERATION_STARTED = f"{DOMAIN}_regeneration_started"
 REGENERATION = "regeneration/enabled"
 PROGRESS = "regeneration/totalProgressStatus"
-START_BUTTON_ID = "sw1-start-regeneration"
 
 
 def salt_refill_store(hass: HomeAssistant, entry_id: str, device_id: str) -> Store:

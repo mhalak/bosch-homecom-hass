@@ -34,12 +34,23 @@ The readings and allowed command value were observed on an `8000iS26L` running f
 
 #### Regeneration
 
-**Start regeneration** requests a real cycle. Home Assistant checks for a fresh idle reading and permission to send `on` before writing. There is no stop command. The button is unavailable while running or waiting for the request to take effect. Check the appliance before retrying an unconfirmed request.
+Use **Bosch HomeCom → Start regeneration** in Home Assistant actions. Select one water softener by its Home Assistant device registry ID. This action requests a real cycle.
+
+```yaml
+action: bosch_homecom.start_regeneration
+data:
+  device_id: "<HA device ID of the water softener>"
+  request_id: "panel-42"
+```
+
+The optional `request_id` links the response and events to the caller's request. Use 1–64 letters or digits from ASCII or `.`, `_`, `:`, `-`. It does not deduplicate retries. When requested, the action response contains `status: requested`, `device_id` and any supplied `request_id`. Wait for progress to confirm the cycle started.
+
+The action checks for a fresh idle reading and permission to send `on`. It rejects concurrent requests and requests during a pending or active cycle. There is no stop command. Check the appliance before retrying an unconfirmed request.
 
 - `bosch_homecom_regeneration_requested` fires after Bosch accepts the write.
 - `bosch_homecom_regeneration_started` and a Logbook entry record the first observed progress between 0 and 100 percent after idle. Reloading during a cycle does not replay the event. A cycle entirely between polls can be missed.
 
-Both events include the Home Assistant `device_id`, button `entity_id` when registered, and `source`. A cycle observed within five minutes of a successful button request is attributed to `home_assistant`. Other starts use `external`, which includes automatic cycles and starts from the appliance or Bosch app. Bosch does not identify which of those initiated the cycle.
+Both events include the Home Assistant `device_id`, the regeneration flag's `entity_id` when registered, and `source`. The first cycle observed within five minutes of a successful action is attributed to `home_assistant` and carries the same optional `request_id`. This association is lost on reload. Other starts use `external`, which includes automatic cycles and starts from the appliance or Bosch app. Bosch does not identify which of those initiated the cycle.
 
 #### Logging salt refills
 

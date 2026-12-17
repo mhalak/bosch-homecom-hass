@@ -99,6 +99,22 @@
       "no_k40_gateway": "Für dieses Konto ist kein K 40 RF-Gateway konfiguriert. Die lokale API ist auf dem K 30 RF nicht verfügbar."
     }
   },
+  "services": {
+    "start_regeneration": {
+      "name": "Regeneration starten",
+      "description": "Einen Regenerationszyklus für eine Bosch Enthärtungsanlage anfordern.",
+      "fields": {
+        "device_id": {
+          "name": "Enthärtungsanlage",
+          "description": "Die zu regenerierende Enthärtungsanlage auswählen."
+        },
+        "request_id": {
+          "name": "Anfrage-ID",
+          "description": "Optionale Kennung zur Zuordnung der Anfrage zum Start der Regeneration."
+        }
+      }
+    }
+  },
   "entity": {
     "climate": {
       "zone": {
@@ -961,9 +977,6 @@
       }
     },
     "button": {
-      "softener_start_regeneration": {
-        "name": "Regeneration starten"
-      },
       "softener_log_salt_bag": {
         "name": "20 kg Salz als nachgefüllt erfassen"
       },

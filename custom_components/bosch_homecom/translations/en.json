@@ -99,6 +99,22 @@
       "no_k40_gateway": "No K 40 RF gateway is configured for this account. The Local API is not available on the K 30 RF."
     }
   },
+  "services": {
+    "start_regeneration": {
+      "name": "Start regeneration",
+      "description": "Request a regeneration cycle on one Bosch water softener.",
+      "fields": {
+        "device_id": {
+          "name": "Water softener",
+          "description": "Choose the water softener to regenerate."
+        },
+        "request_id": {
+          "name": "Request ID",
+          "description": "Optional reference to correlate the request with its start event."
+        }
+      }
+    }
+  },
   "entity": {
     "climate": {
       "zone": {
@@ -959,9 +975,6 @@
       }
     },
     "button": {
-      "softener_start_regeneration": {
-        "name": "Start regeneration"
-      },
       "softener_log_salt_bag": {
         "name": "Log a 20 kg salt refill"
       },

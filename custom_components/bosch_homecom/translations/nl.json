@@ -99,6 +99,22 @@
       "no_k40_gateway": "Voor dit account is geen K 40 RF-gateway geconfigureerd. De lokale API is niet beschikbaar op de K 30 RF."
     }
   },
+  "services": {
+    "start_regeneration": {
+      "name": "Regeneratie starten",
+      "description": "Vraag een regeneratiecyclus aan voor één Bosch-waterontharder.",
+      "fields": {
+        "device_id": {
+          "name": "Waterontharder",
+          "description": "Kies de waterontharder voor de regeneratie."
+        },
+        "request_id": {
+          "name": "Aanvraag-ID",
+          "description": "Optionele referentie om de aanvraag aan de start van de regeneratie te koppelen."
+        }
+      }
+    }
+  },
   "entity": {
     "climate": {
       "zone": {
@@ -959,9 +975,6 @@
       }
     },
     "button": {
-      "softener_start_regeneration": {
-        "name": "Regeneratie starten"
-      },
       "softener_log_salt_bag": {
         "name": "20 kg zout bijvullen registreren"
       },

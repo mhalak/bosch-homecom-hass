@@ -10,6 +10,7 @@ import re
 from typing import Any
 
 from aiohttp.client_exceptions import ClientConnectorError, ClientError
+from homeassistant.auth.permissions.const import POLICY_CONTROL
 from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_DEVICES, CONF_TOKEN, Platform
@@ -136,6 +137,14 @@ SET_DHW_EXTRAHOT_WATER_SCHEMA = vol.Schema(
         vol.Optional("duration"): vol.All(vol.Coerce(int), vol.Range(min=1)),
     },
     extra=vol.ALLOW_EXTRA,
+)
+START_REGENERATION_SCHEMA = vol.Schema(
+    {
+        vol.Required("device_id"): vol.All(str, vol.Length(min=1)),
+        vol.Optional("request_id"): vol.All(
+            str, vol.Match(r"^[A-Za-z0-9._:-]{1,64}\Z")
+        ),
+    }
 )
 SET_DATE_TIME_SCHEMA = vol.Schema(
     {
@@ -754,6 +763,47 @@ def _admin_only(
 
 async def async_setup(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Add custom action."""
+
+    async def start_regeneration(call: ServiceCall) -> ServiceResponse:
+        """Resolve exactly one loaded softener from the HA device registry."""
+        device = dr.async_get(hass).async_get(call.data["device_id"])
+        if device is None or device.disabled_by:
+            raise ServiceValidationError("Select an enabled Bosch water softener")
+        matches = [
+            coordinator
+            for config in hass.config_entries.async_loaded_entries(DOMAIN)
+            if config.entry_id in device.config_entries
+            for coordinator in config.runtime_data
+            if isinstance(coordinator, BoschComModuleCoordinatorWaterSoftener)
+            and (DOMAIN, coordinator.unique_id) in device.identifiers
+        ]
+        if len(matches) != 1:
+            raise ServiceValidationError("Select one configured Bosch water softener")
+        coordinator = matches[0]
+        if call.context.user_id:
+            user = await hass.auth.async_get_user(call.context.user_id)
+            if user is None:
+                raise UnknownUser(context=call.context)
+            feedback = coordinator.regeneration_entity_id
+            if not user.is_admin and (
+                not feedback
+                or not user.permissions.check_entity(feedback, POLICY_CONTROL)
+            ):
+                raise Unauthorized(context=call.context)
+        await coordinator.async_start_regeneration(
+            call.context, call.data.get("request_id")
+        )
+        if call.return_response:
+            return {"status": "requested", **call.data}
+        return None
+
+    hass.services.async_register(
+        DOMAIN,
+        "start_regeneration",
+        start_regeneration,
+        schema=START_REGENERATION_SCHEMA,
+        supports_response=SupportsResponse.OPTIONAL,
+    )
 
     async def set_dhw_tempreture_service(call: ServiceCall) -> None:
         """Service to change temperature."""

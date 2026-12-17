@@ -114,7 +114,6 @@ from .watersoftener import (
     PROGRESS,
     REGENERATION,
     SALT_BAG_KG,
-    START_BUTTON_ID,
     WaterSoftenerData,
     salt_refill_store,
 )
@@ -379,6 +378,16 @@ class BoschComModuleCoordinatorWaterSoftener(
         self._regenerating: bool | None = None
         self._request_until: datetime | None = None
         self._request_context: Context | None = None
+        self._request_id: str | None = None
+
+    @property
+    def regeneration_entity_id(self) -> str | None:
+        """Resolve the current feedback entity even if the user renamed it."""
+        return er.async_get(self.hass).async_get_entity_id(
+            Platform.BINARY_SENSOR,
+            DOMAIN,
+            f"{self.unique_id}-sw1-{REGENERATION.replace('/', '-')}",
+        )
 
     @property
     def _request_pending(self) -> bool:
@@ -398,7 +407,9 @@ class BoschComModuleCoordinatorWaterSoftener(
             and self.data.readings.get(PROGRESS) == 0
         )
 
-    async def async_start_regeneration(self, context: Context | None) -> None:
+    async def async_start_regeneration(
+        self, context: Context | None, request_id: str | None = None
+    ) -> None:
         """Recheck the device immediately before sending a single start command."""
         if self._start_lock.locked() or self._request_pending:
             raise ServiceValidationError("A regeneration request is already pending")
@@ -421,9 +432,10 @@ class BoschComModuleCoordinatorWaterSoftener(
                     "Could not confirm the regeneration request"
                 ) from err
             # A successful write acknowledges the request only. Bound the time
-            # during which a later cycle can be attributed to this button.
+            # during which a later cycle can be attributed to this action.
             self._request_until = dt_util.utcnow() + timedelta(minutes=5)
             self._request_context = context
+            self._request_id = request_id
             self._regeneration_event(
                 EVENT_REGENERATION_REQUESTED, "home_assistant", context
             )
@@ -450,22 +462,24 @@ class BoschComModuleCoordinatorWaterSoftener(
             self._regenerating = True
             self._request_until = None
             self._request_context = None
+            self._request_id = None
 
     @callback
     def _regeneration_event(
         self, event_type: str, source: str, context: Context | None
     ) -> None:
-        """Publish HA identifiers only. Detection also works with a disabled button."""
+        """Link feedback to the request only for a correlated HA start."""
         device = _async_registry_device(self.hass, self.entry, self.unique_id)
         if device is None:
             return
-        entity_id = er.async_get(self.hass).async_get_entity_id(
-            Platform.BUTTON, DOMAIN, f"{self.unique_id}-{START_BUTTON_ID}"
-        )
+        entity_id = self.regeneration_entity_id
         target = {"entity_id": entity_id} if entity_id else {}
+        payload = {"device_id": device.id, **target, "source": source}
+        if source == "home_assistant" and self._request_id is not None:
+            payload["request_id"] = self._request_id
         self.hass.bus.async_fire(
             event_type,
-            {"device_id": device.id, **target, "source": source},
+            payload,
             context=context,
         )
         if event_type == EVENT_REGENERATION_STARTED:

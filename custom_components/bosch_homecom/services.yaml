@@ -1,3 +1,21 @@
+start_regeneration:
+  name: Start regeneration
+  description: Request a regeneration cycle on one Bosch water softener.
+  fields:
+    device_id:
+      name: Water softener
+      description: Choose the water softener to regenerate.
+      required: true
+      selector:
+        device:
+          integration: bosch_homecom
+    request_id:
+      name: Request ID
+      description: Optional reference to correlate the request with its start event.
+      example: "panel-42"
+      selector:
+        text:
+
 set_dhw_tempreture:
   name: Set DHW Temperature
   description: Set the temperature of dhw for a specific level
