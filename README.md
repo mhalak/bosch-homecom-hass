@@ -1,6 +1,6 @@
 # Bosch HomeCom Easy for Home Assistant
 
-This fork of [serbanb11/bosch-homecom-hass](https://github.com/serbanb11/bosch-homecom-hass) adds Aqua 8000i S monitoring and manual salt refill logging. Both use the same Home Assistant domain. Install only one at a time.
+This fork of [serbanb11/bosch-homecom-hass](https://github.com/serbanb11/bosch-homecom-hass) adds Aqua 8000i S monitoring, a regeneration action, cycle events and manual salt refill logging. Both use the same Home Assistant domain. Install only one at a time.
 
 [![version](https://img.shields.io/github/manifest-json/v/mhalak/bosch-homecom-hass?filename=custom_components%2Fbosch_homecom%2Fmanifest.json&color=slateblue)](https://github.com/mhalak/bosch-homecom-hass/releases/latest)
 [![HACS](https://img.shields.io/badge/HACS-Custom-orange.svg?logo=HomeAssistantCommunityStore&logoColor=white)](https://github.com/hacs/integration)
