@@ -201,6 +201,7 @@ async def async_get_config_entry_diagnostics(
                 entry["model"] = data.model
                 entry["firmwares"] = {"value": data.appliance_firmware}
                 entry["sw1"] = data.readings
+                entry["communication"] = coordinator.communication_diagnostics
             # The heating-system payloads (K30/K40/icom/rrc2/wddw2). Twice a
             # report about a heating-circuit field came with a dump that could
             # not show it (#170, #186). Only fields the payload has are added,

@@ -309,6 +309,9 @@
       }
     },
     "sensor": {
+      "softener_last_success": {
+        "name": "Letzte erfolgreiche Abfrage"
+      },
       "softener_salt_added": {
         "name": "Insgesamt nachgefülltes Salz"
       },

@@ -43,6 +43,9 @@
             }
         },
         "sensor": {
+            "softener_last_success": {
+                "default": "mdi:clock-check-outline"
+            },
             "softener_salt_added": {
                 "default": "mdi:weight-kilogram"
             },

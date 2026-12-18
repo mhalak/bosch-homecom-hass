@@ -8,8 +8,10 @@ import dataclasses
 from datetime import date, datetime, timedelta
 import logging
 import re
+from time import monotonic
 from typing import Any, TypeVar
 
+from aiohttp import ClientConnectionError
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntry
 from homeassistant.const import CONF_TOKEN, EVENT_LOGBOOK_ENTRY, Platform
 from homeassistant.core import (
@@ -113,6 +115,7 @@ from .watersoftener import (
     EVENT_REGENERATION_STARTED,
     PROGRESS,
     REGENERATION,
+    RESOURCES,
     SALT_BAG_KG,
     WaterSoftenerData,
     salt_refill_store,
@@ -360,6 +363,31 @@ class BoschComModuleCoordinatorGeneric(BoschComModuleCoordinatorBase[BHCDeviceGe
         )
 
 
+AQUA_RETRY_DELAY = 2
+
+
+def _aqua_error(error: Exception) -> str:
+    """Classify a read failure without exporting request URLs or credentials."""
+    cause = error.__cause__
+    if isinstance(error, AuthFailedError):
+        return "authentication"
+    if getattr(cause, "status", None) == 429 or (
+        isinstance(error, NotRespondingError) and str(error).endswith("rate limited")
+    ):
+        return "rate_limited"
+    if isinstance(error, TimeoutError) or isinstance(cause, TimeoutError):
+        return "timeout"
+    if isinstance(error, ClientConnectionError) or isinstance(
+        cause, ClientConnectionError
+    ):
+        return "connection"
+    if isinstance(error, NotRespondingError):
+        return "no_response"
+    if isinstance(error, (InvalidSensorDataError, UpdateFailed)):
+        return "no_readings"
+    return "api_error"
+
+
 class BoschComModuleCoordinatorWaterSoftener(
     BoschComModuleCoordinatorBase[WaterSoftenerData]
 ):
@@ -379,6 +407,103 @@ class BoschComModuleCoordinatorWaterSoftener(
         self._request_until: datetime | None = None
         self._request_context: Context | None = None
         self._request_id: str | None = None
+        self.last_success: datetime | None = None
+        self._last_failure: datetime | None = None
+        self._last_error: str | None = None
+        self._attempts = 0
+        self._last_poll_ms = 0
+        self._failed_polls = 0
+        self._retries = 0
+        self._retry_recoveries = 0
+
+    @property
+    def communication(self) -> dict[str, Any]:
+        """Report freshness independently of the two-poll last-value fallback."""
+        count = len(self.data.readings) if self.data and not self._failed_polls else 0
+        if not self.last_update_success:
+            status = "offline"
+        elif self._failed_polls:
+            status = "cached"
+        else:
+            status = "online" if count == len(RESOURCES) else "partial"
+        return {
+            "connection_status": status,
+            "readings_received": count,
+            "attempts": self._attempts,
+            "last_error": self._last_error,
+            "last_failure": (
+                self._last_failure.isoformat() if self._last_failure else None
+            ),
+        }
+
+    @property
+    def communication_diagnostics(self) -> dict[str, Any]:
+        """Counters since setup, including polls while HA suppresses unavailable updates."""
+        return {
+            **self.communication,
+            "last_success": (
+                self.last_success.isoformat() if self.last_success else None
+            ),
+            "last_poll_ms": self._last_poll_ms,
+            "consecutive_failed_polls": self._failed_polls,
+            "retries": self._retries,
+            "retry_recoveries": self._retry_recoveries,
+        }
+
+    async def _async_update_data(self) -> WaterSoftenerData:
+        """Retry only transient Aqua reads. Count the pair as a single poll."""
+        start = monotonic()
+        self._attempts = 0
+        try:
+            try:
+                await self._async_refresh_tokens()
+            except UpdateFailed:
+                self._failed_polls += 1
+                self._last_failure = dt_util.utcnow()
+                self._last_error = (
+                    "authentication" if self._rejected_refresh else "token_refresh"
+                )
+                raise
+
+            while True:
+                self._attempts += 1
+                try:
+                    data = self._build_device_data(
+                        await self.bhc.async_update(self.unique_id)
+                    )
+                except (
+                    ApiError,
+                    AuthFailedError,
+                    InvalidSensorDataError,
+                    RetryError,
+                    NotRespondingError,
+                    UpdateFailed,
+                    TimeoutError,
+                    ClientConnectionError,
+                ) as error:
+                    self._last_failure = dt_util.utcnow()
+                    self._last_error = _aqua_error(error)
+                    if self._attempts == 1 and self._last_error in (
+                        "timeout",
+                        "connection",
+                        "no_response",
+                        "no_readings",
+                    ):
+                        self._retries += 1
+                        await asyncio.sleep(AQUA_RETRY_DELAY)
+                        continue
+                    self._failed_polls += 1
+                    return self._hold_last_data(
+                        UpdateFailed(f"Aqua read failed: {self._last_error}")
+                    )
+
+                if self._attempts == 2:
+                    self._retry_recoveries += 1
+                self._held_failures = self._failed_polls = 0
+                self.last_success = dt_util.utcnow()
+                return data
+        finally:
+            self._last_poll_ms = round((monotonic() - start) * 1000)
 
     @property
     def regeneration_entity_id(self) -> str | None:

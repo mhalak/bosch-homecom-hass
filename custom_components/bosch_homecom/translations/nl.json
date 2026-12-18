@@ -307,6 +307,9 @@
       }
     },
     "sensor": {
+      "softener_last_success": {
+        "name": "Laatste geslaagde meting"
+      },
       "softener_salt_added": {
         "name": "Totaal toegevoegd zout"
       },

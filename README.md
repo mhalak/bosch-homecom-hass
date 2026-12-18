@@ -32,6 +32,21 @@ Select the device listed as `watersoftener` during setup. If it was already sele
 
 The readings and allowed command value were observed on an `8000iS26L` running firmware 8.5. Holiday mode is read-only.
 
+#### Communication and recovery
+
+The **Last successful reading** diagnostic sensor records the time Home Assistant last received at least one valid Aqua circuit reading. The timestamp stays visible through a cloud outage after setup. Its `connection_status` attribute distinguishes four cases.
+
+| Status | Meaning |
+| --- | --- |
+| `online` | All seven readings arrived. |
+| `partial` | Some readings arrived. Missing fields are unavailable. |
+| `cached` | The poll failed. Home Assistant is showing the previous values for up to two consecutive failed polls. |
+| `offline` | Current cloud measurements are unavailable. This does not identify which part of the connection failed. |
+
+After a timeout, connection failure or empty reading set, Aqua retries the read once after two seconds. Both attempts count as one poll. Explicit rate limits, authentication errors and commands do not trigger this retry. Regeneration requires a fresh idle reading. The salt refill counter remains local.
+
+The sensor also reports `readings_received`, `attempts`, `last_error` and `last_failure`. Error information refers to the last failed attempt, even after recovery. Download integration diagnostics for the latest poll duration in milliseconds, consecutive failed polls, retries and successful retries since setup. Counters reset on reload. After a restart the integration needs a valid reading to finish setup.
+
 #### Regeneration
 
 Use **Bosch HomeCom → Start regeneration** in Home Assistant actions. Select one water softener by its Home Assistant device registry ID. This action requests a real cycle.

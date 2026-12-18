@@ -1,6 +1,7 @@
 """Aqua 8000i S bulk responses, discovery and state updates."""
 
 import asyncio
+from datetime import datetime
 from unittest.mock import AsyncMock, patch
 
 from homeassistant.const import CONF_TOKEN, EVENT_LOGBOOK_ENTRY, STATE_UNAVAILABLE
@@ -12,7 +13,7 @@ from homeassistant.exceptions import (
 )
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.update_coordinator import UpdateFailed
-from homecom_alt import ApiError
+from homecom_alt import ApiError, AuthFailedError, NotRespondingError
 import pytest
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
@@ -73,6 +74,10 @@ async def softener(hass, request):
             "custom_components.bosch_homecom.async_get_bacon_devices", return_value=[]
         ),
         patch.object(HomeComWaterSoftener, "get_token", return_value=True),
+        patch(
+            "custom_components.bosch_homecom.coordinator.AQUA_RETRY_DELAY",
+            0,
+        ),
         patch.object(
             HomeComWaterSoftener,
             "async_request_bulk",
@@ -104,7 +109,12 @@ async def test_aqua_setup(hass, softener):
     assert device.model == "Aqua 8000i S (8000iS26L)"
     assert device.sw_version == "8.5"
     states = _states(hass, entry)
-    assert len(states) == 9
+    assert len(states) == 10
+    last = states["softener_last_success"]
+    assert last.attributes["device_class"] == "timestamp"
+    assert datetime.fromisoformat(last.state).tzinfo is not None
+    assert last.attributes["connection_status"] == "online"
+    assert last.attributes["readings_received"] == 7
     assert "softener_start_regeneration" not in states
     assert hass.services.has_service(DOMAIN, "start_regeneration")
     for key, value, unit in (
@@ -135,12 +145,17 @@ async def test_partial_then_complete_then_partial(hass, softener):
         "softener_salt_level",
         "softener_log_salt_bag",
         "softener_salt_added",
+        "softener_last_success",
     }
+    assert (
+        _states(hass, entry)["softener_last_success"].attributes["connection_status"]
+        == "partial"
+    )
     assert not coordinator.can_start_regeneration
     bulk.return_value = SNAPSHOT
     await coordinator.async_refresh()
     await hass.async_block_till_done()
-    assert len(_states(hass, entry)) == 9
+    assert len(_states(hass, entry)) == 10
     assert coordinator.can_start_regeneration
 
     bulk.return_value = {
@@ -152,7 +167,7 @@ async def test_partial_then_complete_then_partial(hass, softener):
     await hass.async_block_till_done()
     assert all(path.startswith(BASE) for path in bulk.await_args.args[1])
     states = _states(hass, entry)
-    assert len(states) == 9
+    assert len(states) == 10
     assert float(states["softener_water_flow"].state) == 1.5
     assert states["softener_holiday_mode"].state == "on"
     assert states["softener_salt_level"].state == STATE_UNAVAILABLE
@@ -172,11 +187,134 @@ async def test_no_readings_holds_then_fails_and_recovers(hass, softener):
     states = _states(hass, entry)
     assert states.pop("softener_salt_added").state == "0"
     assert states.pop("softener_log_salt_bag").state != STATE_UNAVAILABLE
+    assert (
+        states.pop("softener_last_success").attributes["connection_status"] == "offline"
+    )
     assert all(state.state == STATE_UNAVAILABLE for state in states.values())
     bulk.return_value = SNAPSHOT
     await coordinator.async_refresh()
     assert coordinator.last_update_success
     assert _states(hass, entry)["softener_holiday_mode"].state == "off"
+
+
+@pytest.mark.parametrize(
+    "first", [TimeoutError(), NotRespondingError("bulk is not responding"), None]
+)
+async def test_retry_recovers_and_records_only_real_reads(
+    hass, softener, freezer, first
+):
+    entry, coordinator, bulk = softener
+    old = _states(hass, entry)["softener_last_success"].state
+    freezer.tick(15)
+    bulk.reset_mock()
+    bulk.side_effect = [first, SNAPSHOT]
+    await coordinator.async_refresh()
+    assert bulk.await_count == 2
+    assert bulk.await_args_list[0] == bulk.await_args_list[1]
+    last = _states(hass, entry)["softener_last_success"]
+    assert last.state != old
+    assert last.attributes["connection_status"] == "online"
+    assert last.attributes["attempts"] == 2
+    health = (await async_get_config_entry_diagnostics(hass, entry))["data"][0][
+        "communication"
+    ]
+    assert health["retry_recoveries"] == health["retries"] == 1
+    assert health["consecutive_failed_polls"] == 0
+    assert health["last_poll_ms"] >= 0
+
+
+async def test_outage_and_recovery(hass, softener, freezer):
+    entry, coordinator, bulk = softener
+    old = _states(hass, entry)["softener_last_success"].state
+    bulk.reset_mock()
+    error = NotRespondingError("https://example.test/secret?token=private")
+    error.__cause__ = TimeoutError()
+    bulk.side_effect = error
+    for i in range(1, 5):
+        freezer.tick(5)
+        await coordinator.async_refresh()
+        assert bulk.await_count == i * 2
+        states = _states(hass, entry)
+        last = states["softener_last_success"]
+        assert last.state == old
+        assert last.attributes["connection_status"] == (
+            "cached" if i <= 2 else "offline"
+        )
+        assert last.attributes["last_error"] == "timeout"
+        assert last.attributes["readings_received"] == 0
+        assert (states["softener_salt_level"].state == STATE_UNAVAILABLE) == (i > 2)
+        assert not coordinator.can_start_regeneration
+    diag = await async_get_config_entry_diagnostics(hass, entry)
+    assert "private" not in str(diag)
+    assert "private" not in str(last.attributes)
+    assert diag["data"][0]["communication"]["consecutive_failed_polls"] == 4
+    bulk.side_effect = None
+    await coordinator.async_refresh()
+    last = _states(hass, entry)["softener_last_success"]
+    assert last.state != old and last.attributes["connection_status"] == "online"
+    assert last.attributes["attempts"] == 1
+    assert coordinator.can_start_regeneration
+
+
+@pytest.mark.parametrize(
+    ("error", "reason"),
+    [
+        (NotRespondingError("bulk is rate limited"), "rate_limited"),
+        (ApiError("denied"), "api_error"),
+        (AuthFailedError("denied"), "authentication"),
+    ],
+)
+async def test_do_not_retry_refusals(hass, softener, error, reason):
+    entry, coordinator, bulk = softener
+    bulk.reset_mock()
+    bulk.side_effect = error
+    await coordinator.async_refresh()
+    bulk.assert_awaited_once()
+    assert (
+        _states(hass, entry)["softener_last_success"].attributes["last_error"] == reason
+    )
+    assert not coordinator.can_start_regeneration
+
+
+async def test_regeneration_put_timeout_never_retried(hass, softener):
+    entry, coordinator, bulk = softener
+    bulk.side_effect = [TimeoutError(), SNAPSHOT]
+    with patch.object(
+        coordinator.bhc, "async_action_universal_put", side_effect=TimeoutError()
+    ) as put:
+        with pytest.raises(HomeAssistantError):
+            await _start(hass, {"device_id": _device_id(hass, entry)})
+    put.assert_awaited_once()
+
+
+async def test_first_read_after_reload_retries_without_replaying(hass, softener):
+    entry, _, bulk = softener
+    started = async_capture_events(hass, STARTED)
+    bulk.reset_mock()
+    bulk.side_effect = [NotRespondingError("bulk is not responding"), _cycle(50)]
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert bulk.await_count == 2
+    last = _states(hass, entry)["softener_last_success"]
+    assert last.attributes["attempts"] == 2
+    assert last.attributes["connection_status"] == "partial"
+    assert not started
+
+
+async def test_token_timeout_never_retries_or_reuses_a_read(hass, softener):
+    entry, coordinator, bulk = softener
+    initial = _states(hass, entry)["softener_last_success"].state
+    bulk.reset_mock()
+    with patch.object(coordinator.bhc, "get_token", side_effect=TimeoutError()) as auth:
+        await coordinator.async_refresh()
+        auth.assert_awaited_once()
+    bulk.assert_not_awaited()
+    last = _states(hass, entry)["softener_last_success"]
+    assert last.state == initial
+    assert last.attributes["attempts"] == 0
+    assert last.attributes["last_error"] == "token_refresh"
+    assert last.attributes["connection_status"] == "offline"
+    assert not coordinator.can_start_regeneration
 
 
 async def test_invalid_values_are_not_zero_or_off(softener):

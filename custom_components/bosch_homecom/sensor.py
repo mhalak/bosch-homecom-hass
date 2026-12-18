@@ -107,6 +107,7 @@ async def async_setup_entry(
 
         if device_type == "watersoftener":
             entities.append(BoschComSaltAddedSensor(coordinator))
+            entities.append(BoschComSoftenerLastSuccess(coordinator))
             _add_softener_entities(
                 coordinator,
                 config_entry,
@@ -4305,6 +4306,34 @@ class BoschComSaltAddedSensor(SensorEntity):
     @property
     def extra_state_attributes(self) -> dict[str, str | None]:
         return {"last_refill": self._coordinator.last_salt_refill}
+
+
+class BoschComSoftenerLastSuccess(
+    CoordinatorEntity[BoschComModuleCoordinatorWaterSoftener], SensorEntity
+):
+    """Keep the timestamp visible while the appliance readings are unavailable."""
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "softener_last_success"
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, coordinator: BoschComModuleCoordinatorWaterSoftener) -> None:
+        super().__init__(coordinator)
+        self._attr_device_info = coordinator.device_info
+        self._attr_unique_id = f"{coordinator.unique_id}-sw1-last-success"
+
+    @property
+    def available(self) -> bool:
+        return self.coordinator.last_success is not None
+
+    @property
+    def native_value(self) -> datetime | None:
+        return self.coordinator.last_success
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return self.coordinator.communication
 
 
 SOFTENER_SENSORS = (

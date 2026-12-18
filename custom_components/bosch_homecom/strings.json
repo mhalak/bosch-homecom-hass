@@ -308,6 +308,9 @@
       }
     },
     "sensor": {
+      "softener_last_success": {
+        "name": "Last successful reading"
+      },
       "softener_salt_added": {
         "name": "Total salt added"
       },
